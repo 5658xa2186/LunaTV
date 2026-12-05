@@ -1,0 +1,29 @@
+name = "lunatv"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+main = "./cloudflare-worker.ts"
+minify = true
+
+# 靜態資源配置
+# Cloudflare Workers Assets 用於服務靜態文件
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+# D1 資料庫綁定（部署 workflow 會把 REPLACE_WITH_YOUR_D1_DATABASE_ID 換成真正的 ID）
+[[d1_databases]]
+binding = "DB"
+database_name = "lunatv"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# 定時任務：每小時跑一次 /api/cron（對齊 Docker start.js 的每小時 cron）。
+# 觸發器要想生效，入口必須匯出 scheduled —— 見 cloudflare-worker.ts。
+[triggers]
+crons = ["0 * * * *"]
+
+# 注意：[vars] 必須留在文件最後。
+# cloudflare-deploy.yml 是用 `echo >> wrangler.toml` 追加環境變數的，
+# 追加的變數會落在文件末尾 —— 只有 [vars] 在最後它們才會進 [vars]。
+[vars]
+NODE_ENV = "production"
+BUILD_TARGET = "cloudflare"
