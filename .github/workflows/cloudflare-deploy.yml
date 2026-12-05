@@ -1,0 +1,156 @@
+name: Deploy to Cloudflare
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy lunatv to Cloudflare Workers
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 不改 package.json：轉接器只在部署機上裝，fork 保持乾淨、方便同步上游。
+      # lunatv 用 Next 16.3.6，最新版轉接器要求 Next >=16.4.5，所以釘住 1.18.0（支援 ^16.1.5）。
+      - name: Install OpenNext Cloudflare adapter (build-time only)
+        run: pnpm add -D @opennextjs/cloudflare@1.18.0
+
+      # D1 後端是移植進來的（src/lib/d1.db.ts + src/lib/d1-adapter.ts），
+      # 但 db.ts 本體不動上游檔案，部署時用腳本注入 'd1' 分支；錨點對不上就失敗停下。
+      - name: Apply D1 patch to db.ts (build-time only)
+        run: node scripts/cloudflare/apply-d1-patch.mjs
+
+      - name: Set environment variables
+        run: |
+          echo "BUILD_TARGET=cloudflare" >> $GITHUB_ENV
+          echo "NODE_ENV=production" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_STORAGE_TYPE=${{ secrets.NEXT_PUBLIC_STORAGE_TYPE }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_SITE_NAME=${{ secrets.NEXT_PUBLIC_SITE_NAME }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_SEARCH_MAX_PAGE=${{ secrets.NEXT_PUBLIC_SEARCH_MAX_PAGE }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_DOUBAN_PROXY_TYPE=${{ secrets.NEXT_PUBLIC_DOUBAN_PROXY_TYPE }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_DOUBAN_PROXY=${{ secrets.NEXT_PUBLIC_DOUBAN_PROXY }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE=${{ secrets.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_DOUBAN_IMAGE_PROXY=${{ secrets.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_DISABLE_YELLOW_FILTER=${{ secrets.NEXT_PUBLIC_DISABLE_YELLOW_FILTER }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_FLUID_SEARCH=${{ secrets.NEXT_PUBLIC_FLUID_SEARCH }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_CORSAPI_URL=${{ secrets.NEXT_PUBLIC_CORSAPI_URL }}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_SUB_URL=${{ secrets.NEXT_PUBLIC_SUB_URL }}" >> $GITHUB_ENV
+          echo "USERNAME=${{ secrets.USERNAME }}" >> $GITHUB_ENV
+          echo "PASSWORD=${{ secrets.PASSWORD }}" >> $GITHUB_ENV
+          echo "TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}" >> $GITHUB_ENV
+          echo "ANNOUNCEMENT=${{ secrets.ANNOUNCEMENT }}" >> $GITHUB_ENV
+          echo "ENABLE_REGISTER=${{ secrets.ENABLE_REGISTER }}" >> $GITHUB_ENV
+          echo "SITE_BASE=${{ secrets.SITE_BASE }}" >> $GITHUB_ENV
+          echo "REDIS_URL=${{ secrets.REDIS_URL }}" >> $GITHUB_ENV
+          echo "KVROCKS_URL=${{ secrets.KVROCKS_URL }}" >> $GITHUB_ENV
+
+      - name: Configure D1 database
+        run: |
+          if [ -z "${{ secrets.D1_DATABASE_ID }}" ]; then
+            echo "D1_DATABASE_ID secret 未設定，部署停止"
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_YOUR_D1_DATABASE_ID/${{ secrets.D1_DATABASE_ID }}/g" wrangler.toml
+          echo "D1 database configured:"
+          grep -A3 "d1_databases" wrangler.toml
+
+      - name: Update wrangler.toml with environment variables
+        env:
+          VARS: ${{ vars.VARS || secrets.VARS }}
+        run: |
+          append_var() {
+            local var_name=$1
+            local var_value=$2
+            if [ -n "$var_value" ]; then
+              echo "$var_name = \"$var_value\"" >> wrangler.toml
+            fi
+          }
+
+          append_var "NEXT_PUBLIC_STORAGE_TYPE" "${{ secrets.NEXT_PUBLIC_STORAGE_TYPE }}"
+          append_var "NEXT_PUBLIC_SITE_NAME" "${{ secrets.NEXT_PUBLIC_SITE_NAME }}"
+          append_var "NEXT_PUBLIC_SEARCH_MAX_PAGE" "${{ secrets.NEXT_PUBLIC_SEARCH_MAX_PAGE }}"
+          append_var "NEXT_PUBLIC_DOUBAN_PROXY_TYPE" "${{ secrets.NEXT_PUBLIC_DOUBAN_PROXY_TYPE }}"
+          append_var "NEXT_PUBLIC_DOUBAN_PROXY" "${{ secrets.NEXT_PUBLIC_DOUBAN_PROXY }}"
+          append_var "NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE" "${{ secrets.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE }}"
+          append_var "NEXT_PUBLIC_DOUBAN_IMAGE_PROXY" "${{ secrets.NEXT_PUBLIC_DOUBAN_IMAGE_PROXY }}"
+          append_var "NEXT_PUBLIC_DISABLE_YELLOW_FILTER" "${{ secrets.NEXT_PUBLIC_DISABLE_YELLOW_FILTER }}"
+          append_var "NEXT_PUBLIC_FLUID_SEARCH" "${{ secrets.NEXT_PUBLIC_FLUID_SEARCH }}"
+          append_var "NEXT_PUBLIC_CORSAPI_URL" "${{ secrets.NEXT_PUBLIC_CORSAPI_URL }}"
+          append_var "NEXT_PUBLIC_SUB_URL" "${{ secrets.NEXT_PUBLIC_SUB_URL }}"
+          append_var "USERNAME" "${{ secrets.USERNAME }}"
+          append_var "PASSWORD" "${{ secrets.PASSWORD }}"
+          append_var "TMDB_API_KEY" "${{ secrets.TMDB_API_KEY }}"
+          append_var "ANNOUNCEMENT" "${{ secrets.ANNOUNCEMENT }}"
+          append_var "ENABLE_REGISTER" "${{ secrets.ENABLE_REGISTER }}"
+          append_var "SITE_BASE" "${{ secrets.SITE_BASE }}"
+          append_var "REDIS_URL" "${{ secrets.REDIS_URL }}"
+          append_var "KVROCKS_URL" "${{ secrets.KVROCKS_URL }}"
+
+          if [ -n "$VARS" ]; then
+            printf '%s\n' "$VARS" | while IFS= read -r line; do
+              line="${line%$'\r'}"
+              line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+              if [ -z "$line" ]; then continue; fi
+              case "$line" in \#*) continue ;; esac
+              case "$line" in *=*) ;; *) echo "⚠️ 跳過非法行（缺少 =）: $line" ; continue ;; esac
+              key="$(printf '%s' "${line%%=*}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+              value="$(printf '%s' "${line#*=}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+              if [ -z "$key" ]; then echo "⚠️ 跳過非法行（缺少變數名）: $line"; continue; fi
+              value="${value%\"}"; value="${value#\"}"
+              value="$(printf '%s' "$value" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+              case "$key" in
+                *[!A-Za-z0-9_-]*) printf '"%s" = "%s"\n' "$key" "$value" >> wrangler.toml ;;
+                *) printf '%s = "%s"\n' "$key" "$value" >> wrangler.toml ;;
+              esac
+            done
+          fi
+
+          echo "Updated wrangler.toml:"
+          cat wrangler.toml
+
+      - name: Build for Cloudflare
+        run: |
+          BUILD_TARGET=cloudflare pnpm gen:manifest
+          BUILD_TARGET=cloudflare pnpm exec opennextjs-cloudflare build
+
+      # D1 表結構（migrations/*.sql，CREATE TABLE IF NOT EXISTS，重跑安全）
+      - name: Run D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for f in ./migrations/*.sql; do
+            echo "Applying $f..."
+            npx wrangler@4.65.0 d1 execute lunatv --remote --file="$f"
+          done
+
+      - name: Deploy to Cloudflare
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+          packageManager: pnpm
+          wranglerVersion: "4.65.0"
