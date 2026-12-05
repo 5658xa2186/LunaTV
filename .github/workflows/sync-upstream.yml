@@ -1,0 +1,31 @@
+name: Sync upstream
+
+# 每週自動把上游 szemeng76/lunatv 的更新合併進 fork。
+# 只合併、不部署；部署仍由 cloudflare-deploy.yml 手動觸發。
+# 合併衝突時 workflow 會失敗，屆時手動在 GitHub 上解衝突。
+
+on:
+  schedule:
+    - cron: '0 3 * * 0' # 每週日 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync with upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/szemeng76/lunatv.git || true
+          git fetch upstream
+          git checkout main
+          git merge upstream/main --no-edit
+          git push origin main
