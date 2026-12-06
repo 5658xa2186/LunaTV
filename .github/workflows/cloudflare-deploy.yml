@@ -42,6 +42,11 @@ jobs:
       - name: Apply D1 patch to db.ts (build-time only)
         run: node scripts/cloudflare/apply-d1-patch.mjs
 
+      # Next 16 的 src/proxy.ts 鎖死 Node.js runtime，@opennextjs/cloudflare 只接受 Edge middleware；
+      # 建置期把 proxy.ts 轉回 middleware.ts（Edge，experimental-edge），內容本身已是 Edge 相容。
+      - name: Apply Edge middleware patch (build-time only)
+        run: node scripts/cloudflare/apply-edge-middleware-patch.mjs
+
       - name: Set environment variables
         run: |
           echo "BUILD_TARGET=cloudflare" >> $GITHUB_ENV
