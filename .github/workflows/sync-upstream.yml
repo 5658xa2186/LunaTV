@@ -1,8 +1,8 @@
 name: Sync upstream
 
 # 每週自動把上游 szemeng76/lunatv 的更新合併進 fork。
-# 只合併、不部署；部署仍由 cloudflare-deploy.yml 手動觸發。
-# 合併衝突時 workflow 會失敗，屆時手動在 GitHub 上解衝突。
+# 合併到新 code 時自動觸發 Deploy to Cloudflare 上線（由 Muse 代管）；
+# 沒新 code 時不觸發部署。合併衝突時 workflow 會失敗，屆時手動在 GitHub 上解衝突。
 
 on:
   schedule:
@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sync:
@@ -21,11 +22,25 @@ jobs:
           fetch-depth: 0
 
       - name: Sync with upstream
+        id: sync
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/szemeng76/lunatv.git || true
           git fetch upstream
           git checkout main
+          BEFORE=$(git rev-parse HEAD)
           git merge upstream/main --no-edit
+          AFTER=$(git rev-parse HEAD)
           git push origin main
+          if [ "$BEFORE" != "$AFTER" ]; then
+            echo "merged_new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "merged_new=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger deploy if upstream changed
+        if: steps.sync.outputs.merged_new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run cloudflare-deploy.yml --ref main
