@@ -46,6 +46,12 @@ jobs:
       # 建置期把 proxy.ts 轉回 middleware.ts（Edge，experimental-edge），內容本身已是 Edge 相容。
       - name: Apply Edge middleware patch (build-time only)
         run: node scripts/cloudflare/apply-edge-middleware-patch.mjs
+        
+      # config.ts 的 getConfig() 把設定快取在記憶體 5 分鐘；Workers 多 isolate 下
+      # clearConfigCache 清不到其他 isolate，新增使用者後後台讀到舊清單。
+      # 建置期把 CONFIG_TTL_MS 改為 0，改為每次直接讀 D1。
+      - name: Apply config TTL patch (build-time only)
+        run: node scripts/cloudflare/apply-config-ttl-patch.mjs
 
       - name: Set environment variables
         run: |
